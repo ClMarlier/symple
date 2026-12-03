@@ -1,7 +1,8 @@
-package symple
+package jwtauth
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,12 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ClMarlier/symple"
 	"github.com/golang-jwt/jwt/v5"
 )
 
 func TestAuthJWT(t *testing.T) {
-	rs := NewRouter(ErrFuncDefault)
-	rs.Startup()
+	rs := symple.NewRouter(symple.ErrFuncDefault)
 	validToken := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"iss": "symple",
 		"sub": "clement",
@@ -62,7 +63,7 @@ func TestAuthJWT(t *testing.T) {
 	testTable := []struct {
 		name               string
 		authorization      string
-		withAuthJwt        routerOption
+		options            []Option
 		routerError        string
 		expectedStatusCode int
 		expectedResponse   string
@@ -70,35 +71,35 @@ func TestAuthJWT(t *testing.T) {
 		{
 			name:               "missing secret",
 			authorization:      "",
-			withAuthJwt:        rs.WithAuthJWT(rs.WithSigningMethod(jwt.SigningMethodHS256)),
-			routerError:        "using AuthJWT with no secret is not allowed",
+			options:            []Option{Method(jwt.SigningMethodHS256)},
+			routerError:        "jwtauth: no secret, use jwtauth.Secret",
 			expectedStatusCode: http.StatusUnauthorized,
 			expectedResponse:   "",
 		},
 		{
 			name:               "without signing method",
 			authorization:      "",
-			withAuthJwt:        rs.WithAuthJWT(rs.WithSecret("1234")),
-			routerError:        "using AuthJWT with no signing method is not allowed",
+			options:            []Option{Secret("1234")},
+			routerError:        "jwtauth: no signing method, use jwtauth.Method",
 			expectedStatusCode: http.StatusUnauthorized,
 			expectedResponse:   "",
 		},
 		{
 			name:          "with duplicate signign method",
 			authorization: "wrong",
-			withAuthJwt: rs.WithAuthJWT(
-				rs.WithSecret("1234"),
-				rs.WithSigningMethod(jwt.SigningMethodHS256),
-				rs.WithSigningMethod(jwt.SigningMethodHS256),
-			),
-			routerError:        "duplicate signing method",
+			options: []Option{
+				Secret("1234"),
+				Method(jwt.SigningMethodHS256),
+				Method(jwt.SigningMethodHS256),
+			},
+			routerError:        "jwtauth: duplicate signing method HS256",
 			expectedStatusCode: http.StatusUnauthorized,
 			expectedResponse:   "",
 		},
 		{
 			name:               "unauthorized",
 			authorization:      "wrong",
-			withAuthJwt:        rs.WithAuthJWT(rs.WithSecret("1234"), rs.WithSigningMethod(jwt.SigningMethodHS256)),
+			options:            []Option{Secret("1234"), Method(jwt.SigningMethodHS256)},
 			routerError:        "",
 			expectedStatusCode: http.StatusUnauthorized,
 			expectedResponse:   "",
@@ -106,7 +107,7 @@ func TestAuthJWT(t *testing.T) {
 		{
 			name:               "authorized",
 			authorization:      fmt.Sprintf("Bearer %s", validTokenString),
-			withAuthJwt:        rs.WithAuthJWT(rs.WithSecret("1234"), rs.WithSigningMethod(jwt.SigningMethodHS256)),
+			options:            []Option{Secret("1234"), Method(jwt.SigningMethodHS256)},
 			routerError:        "",
 			expectedStatusCode: http.StatusOK,
 			expectedResponse:   "clement",
@@ -114,7 +115,7 @@ func TestAuthJWT(t *testing.T) {
 		{
 			name:               "missing auth header",
 			authorization:      "",
-			withAuthJwt:        rs.WithAuthJWT(rs.WithSecret("1234"), rs.WithSigningMethod(jwt.SigningMethodHS256)),
+			options:            []Option{Secret("1234"), Method(jwt.SigningMethodHS256)},
 			routerError:        "",
 			expectedStatusCode: http.StatusUnauthorized,
 			expectedResponse:   "unauthorized",
@@ -122,7 +123,7 @@ func TestAuthJWT(t *testing.T) {
 		{
 			name:               "not a Bearer token",
 			authorization:      fmt.Sprintf("NotBearer %s", expiredTokenString),
-			withAuthJwt:        rs.WithAuthJWT(rs.WithSecret("1234"), rs.WithSigningMethod(jwt.SigningMethodHS256)),
+			options:            []Option{Secret("1234"), Method(jwt.SigningMethodHS256)},
 			routerError:        "",
 			expectedStatusCode: http.StatusUnauthorized,
 			expectedResponse:   "unauthorized",
@@ -130,7 +131,7 @@ func TestAuthJWT(t *testing.T) {
 		{
 			name:               "expired",
 			authorization:      fmt.Sprintf("Bearer %s", expiredTokenString),
-			withAuthJwt:        rs.WithAuthJWT(rs.WithSecret("1234"), rs.WithSigningMethod(jwt.SigningMethodHS256)),
+			options:            []Option{Secret("1234"), Method(jwt.SigningMethodHS256)},
 			routerError:        "",
 			expectedStatusCode: http.StatusUnauthorized,
 			expectedResponse:   "unauthorized",
@@ -138,7 +139,7 @@ func TestAuthJWT(t *testing.T) {
 		{
 			name:               "wrong signing method",
 			authorization:      fmt.Sprintf("Bearer %s", wrongMethodTokenString),
-			withAuthJwt:        rs.WithAuthJWT(rs.WithSecret("1234"), rs.WithSigningMethod(jwt.SigningMethodHS256)),
+			options:            []Option{Secret("1234"), Method(jwt.SigningMethodHS256)},
 			routerError:        "",
 			expectedStatusCode: http.StatusUnauthorized,
 			expectedResponse:   "unauthorized",
@@ -146,7 +147,7 @@ func TestAuthJWT(t *testing.T) {
 		{
 			name:               "no sub token",
 			authorization:      fmt.Sprintf("Bearer %s", noSubTokenString),
-			withAuthJwt:        rs.WithAuthJWT(rs.WithSecret("1234"), rs.WithSigningMethod(jwt.SigningMethodHS256)),
+			options:            []Option{Secret("1234"), Method(jwt.SigningMethodHS256)},
 			routerError:        "",
 			expectedStatusCode: http.StatusUnauthorized,
 			expectedResponse:   "unauthorized",
@@ -160,17 +161,25 @@ func TestAuthJWT(t *testing.T) {
 			if val.authorization != "" {
 				req.Header.Set("Authorization", val.authorization)
 			}
+			auth, err := New(val.options...)
+			if err != nil {
+				if err.Error() == val.routerError {
+					return
+				}
+				t.Fatal(err.Error())
+			}
 			mux, err := rs.Router(
-				val.withAuthJwt,
+				rs.WithMiddleware(auth),
 				rs.WithRoute(
 					"POST /test",
 					func(w http.ResponseWriter, r *http.Request) error {
-						sub, ok := r.Context().Value(tokenSub{}).(string)
+						sub, ok := Sub(r.Context())
 						if !ok {
 							http.Error(
 								w,
-								"could'nt get tokenSub from context",
+								"could'nt get sub from context",
 								http.StatusInternalServerError)
+							return nil
 						}
 						w.Write([]byte(sub))
 						return nil
@@ -201,4 +210,67 @@ func TestAuthJWT(t *testing.T) {
 			}
 		})
 	}
+}
+
+type otherKey string
+
+func TestSub(t *testing.T) {
+	testTable := []struct {
+		name        string
+		ctx         context.Context
+		expectedSub string
+		expectedOk  bool
+	}{
+		{
+			name:        "sub set by the middleware",
+			ctx:         context.WithValue(context.Background(), subKey{}, "clement"),
+			expectedSub: "clement",
+			expectedOk:  true,
+		},
+		{
+			name:       "route without jwtauth",
+			ctx:        context.Background(),
+			expectedOk: false,
+		},
+		{
+			name:       "empty sub",
+			ctx:        context.WithValue(context.Background(), subKey{}, ""),
+			expectedOk: false,
+		},
+		{
+			name:       "same value under another key type",
+			ctx:        context.WithValue(context.Background(), otherKey("subKey"), "attacker"),
+			expectedOk: false,
+		},
+	}
+
+	for _, val := range testTable {
+		t.Run(val.name, func(t *testing.T) {
+			sub, ok := Sub(val.ctx)
+			if ok != val.expectedOk || sub != val.expectedSub {
+				t.Fatalf("got (%q, %v), expected (%q, %v)", sub, ok, val.expectedSub, val.expectedOk)
+			}
+		})
+	}
+}
+
+func TestMethodRejectsNonHMAC(t *testing.T) {
+	for _, method := range []jwt.SigningMethod{jwt.SigningMethodRS256, jwt.SigningMethodES256, jwt.SigningMethodEdDSA} {
+		_, err := New(Secret("1234"), Method(method))
+		if err == nil || !strings.Contains(err.Error(), "not supported") {
+			t.Fatalf("%s should be rejected, got: %v", method.Alg(), err)
+		}
+	}
+}
+
+func TestMustNew(t *testing.T) {
+	if MustNew(Secret("1234"), Method(jwt.SigningMethodHS256)) == nil {
+		t.Fatal("MustNew returned a nil middleware")
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("MustNew should panic with an invalid configuration")
+		}
+	}()
+	MustNew(Secret("1234"))
 }

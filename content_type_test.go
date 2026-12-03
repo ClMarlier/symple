@@ -118,3 +118,40 @@ func TestWithResponseContentType(t *testing.T) {
 	}
 
 }
+
+func TestContentTypeMiddlewares(t *testing.T) {
+	rs := NewRouter(ErrFuncDefault)
+	mux, err := rs.Router(
+		rs.WithMiddleware(
+			// duplicates are harmless with the constructor
+			RequestContentType(ContentTypeJson, ContentTypeJson),
+			ResponseContentType(ContentTypeJson),
+		),
+		rs.WithRoute("POST /test", func(w http.ResponseWriter, r *http.Request) error { return nil }),
+	)
+	if err != nil {
+		t.Fatal(err.Error())
+	}
+
+	testTable := []struct {
+		contentType string
+		statusCode  int
+	}{
+		{contentType: "application/json; charset=UTF-8", statusCode: http.StatusOK},
+		{contentType: "text/plain", statusCode: http.StatusUnsupportedMediaType},
+	}
+	for _, val := range testTable {
+		t.Run(val.contentType, func(t *testing.T) {
+			req := httptest.NewRequest("POST", "/test", strings.NewReader("{}"))
+			req.Header.Set("Content-Type", val.contentType)
+			recorder := httptest.NewRecorder()
+			mux.ServeHTTP(recorder, req)
+			if recorder.Code != val.statusCode {
+				t.Fatalf("expected %d, found %d", val.statusCode, recorder.Code)
+			}
+			if val.statusCode == http.StatusOK && recorder.Header().Get("Content-Type") != string(ContentTypeJson) {
+				t.Fatalf("wrong response Content-Type: %s", recorder.Header().Get("Content-Type"))
+			}
+		})
+	}
+}

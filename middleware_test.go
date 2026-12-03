@@ -80,3 +80,35 @@ func TestChainMiddleware(t *testing.T) {
 		})
 	}
 }
+
+// With 3 middlewares, the parent stack has a spare slot (cap 4): a plain
+// append would make both subrouter routes share the same backing array.
+func TestChainMiddlewareNoAliasing(t *testing.T) {
+	dummyHandler := func(w http.ResponseWriter, r *http.Request) error { return nil }
+
+	rs := NewRouter(ErrFuncDefault)
+	mux, err := rs.Router(
+		rs.WithMiddleware(writeIdMiddleware("1")),
+		rs.WithMiddleware(writeIdMiddleware("2")),
+		rs.WithMiddleware(writeIdMiddleware("3")),
+		rs.WithRouter(
+			rs.WithMiddleware(writeIdMiddleware("A")),
+			rs.WithRoute("GET /a", dummyHandler),
+		),
+		rs.WithRouter(
+			rs.WithMiddleware(writeIdMiddleware("B")),
+			rs.WithRoute("GET /b", dummyHandler),
+		),
+	)
+	if err != nil {
+		t.Fatal(err.Error())
+	}
+
+	for path, expected := range map[string]string{"/a": "123A", "/b": "123B"} {
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, httptest.NewRequest("GET", path, nil))
+		if body := recorder.Body.String(); body != expected {
+			t.Fatalf("%s: wrong middleware chain %q, expected %q", path, body, expected)
+		}
+	}
+}
