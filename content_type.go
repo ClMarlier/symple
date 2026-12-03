@@ -7,8 +7,12 @@ import (
 	"strings"
 )
 
+// ContentType is a media type, used by [RequestContentType] and
+// [ResponseContentType]. Any value is accepted, such as
+// ContentType("text/csv"); the constants cover the common ones.
 type ContentType string
 
+// Common media types.
 const (
 	ContentTypeTextPlain   ContentType = "text/plain"
 	ContentTypeTextHtml    ContentType = "text/html"
@@ -26,13 +30,24 @@ func getContentType(r *http.Request) string {
 	return contentType
 }
 
-func requestContentType(cts []string) func(HandlerFunc) HandlerFunc {
+// RequestContentType rejects requests with a body whose Content-Type is not
+// one of cts, with an [ErrUnsupportedMediaType] error (415). Parameters such
+// as "; charset=UTF-8" are ignored. Requests without a body are accepted.
+//
+//	rs.WithMiddleware(symple.RequestContentType(symple.ContentTypeJson))
+func RequestContentType(cts ...ContentType) Middleware {
+	allowed := make([]string, 0, len(cts))
+	for _, ct := range cts {
+		if !slices.Contains(allowed, string(ct)) {
+			allowed = append(allowed, string(ct))
+		}
+	}
 	return func(next HandlerFunc) HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			if r.ContentLength != 0 {
 				contentType := getContentType(r)
-				if !slices.Contains(cts, contentType) {
-					return fmt.Errorf("%w invalid Content-Type, found %s, wanted %s", ErrUnsupportedMediaType, contentType, strings.Join(cts, " or "))
+				if !slices.Contains(allowed, contentType) {
+					return fmt.Errorf("%w invalid Content-Type, found %s, wanted %s", ErrUnsupportedMediaType, contentType, strings.Join(allowed, " or "))
 				}
 			}
 			return next(w, r)
@@ -40,34 +55,40 @@ func requestContentType(cts []string) func(HandlerFunc) HandlerFunc {
 	}
 }
 
-func (rs *routerState) WithRequestContentType(cts ...ContentType) routerOption {
-	return func(rb *routerBuilder) error {
-		stringContentType := make([]string, 0, len(cts))
-		for _, ct := range cts {
-			if !slices.Contains(stringContentType, string(ct)) {
-				stringContentType = append(stringContentType, string(ct))
-			} else {
-				return fmt.Errorf("found duplicate request Content-Type config %s", string(ct))
-			}
-		}
-
-		rb.middlewareStack = append(rb.middlewareStack, requestContentType(stringContentType))
-		return nil
-	}
-}
-
-func responseContentType(ct ContentType) func(HandlerFunc) HandlerFunc {
+// ResponseContentType sets the Content-Type header of every response to ct,
+// before the handler runs. A handler can still set another value.
+func ResponseContentType(ct ContentType) Middleware {
 	return func(next HandlerFunc) HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) error {
-			w.Header().Add("Content-Type", string(ct))
+			w.Header().Set("Content-Type", string(ct))
 			return next(w, r)
 		}
 	}
 }
 
-func (rs *routerState) WithResponseContentType(ct ContentType) routerOption {
+// WithRequestContentType adds the RequestContentType middleware to the
+// current router. Unlike RequestContentType, it returns an error when a
+// content type is listed twice.
+//
+// Deprecated: use rs.WithMiddleware(symple.RequestContentType(cts...)).
+func (rs *Builder) WithRequestContentType(cts ...ContentType) RouterOption {
 	return func(rb *routerBuilder) error {
-		rb.middlewareStack = append(rb.middlewareStack, responseContentType(ct))
+		seen := make([]ContentType, 0, len(cts))
+		for _, ct := range cts {
+			if slices.Contains(seen, ct) {
+				return fmt.Errorf("found duplicate request Content-Type config %s", string(ct))
+			}
+			seen = append(seen, ct)
+		}
+		rb.middlewareStack = append(rb.middlewareStack, RequestContentType(cts...))
 		return nil
 	}
+}
+
+// WithResponseContentType adds the ResponseContentType middleware to the
+// current router.
+//
+// Deprecated: use rs.WithMiddleware(symple.ResponseContentType(ct)).
+func (rs *Builder) WithResponseContentType(ct ContentType) RouterOption {
+	return rs.WithMiddleware(ResponseContentType(ct))
 }

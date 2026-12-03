@@ -10,7 +10,14 @@ type pprofItems struct {
 	handler HandlerFunc
 }
 
-func (rs *routerState) WithPprof() routerOption {
+// WithPprof adds the [net/http/pprof] routes to the current router:
+// "/debug/pprof" (index) and its "cmdline", "profile", "symbol", "trace",
+// "heap", "goroutine", "block" and "threadcreate" endpoints. They get the
+// prefix and middlewares of the router.
+//
+// These routes expose internal details of the process: declare them in a
+// subrouter protected by a middleware or restricted to an internal hostname.
+func (rs *Builder) WithPprof() RouterOption {
 	return func(rb *routerBuilder) error {
 		pItems := []pprofItems{
 			{pattern: "GET /debug/pprof",
@@ -72,6 +79,7 @@ func (rs *routerState) WithPprof() routerOption {
 			rb.routeStack = append(
 				rb.routeStack,
 				routeDefinition{
+					owner:           rs,
 					id:              rs.getSequence(),
 					pattern:         item.pattern,
 					handler:         item.handler,

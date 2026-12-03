@@ -6,16 +6,22 @@ import (
 	"runtime"
 )
 
-// WithRecoverer handle gracefully any panic that could occur, if used after
-// WithStructLogger the error will be logged
-func (rs *routerState) WithRecoverer(writeError bool) routerOption {
-	return func(rb *routerBuilder) error {
-		rb.middlewareStack = append(rb.middlewareStack, recoverer(writeError))
-		return nil
-	}
+// WithRecoverer adds the Recoverer middleware to the current router.
+//
+// Deprecated: use rs.WithMiddleware(symple.Recoverer(writeError)).
+func (rs *Builder) WithRecoverer(writeError bool) RouterOption {
+	return rs.WithMiddleware(Recoverer(writeError))
 }
 
-func recoverer(writeError bool) func(HandlerFunc) HandlerFunc {
+// Recoverer turns a panic in the next middlewares or the handler into an
+// [ErrInternalServer] error, so the client gets a 500 response instead of a
+// dropped connection. The client never sees the panic details.
+//
+// When writeError is true, the panic value and the stack trace are kept in
+// the returned error, so a logger placed before Recoverer records them:
+//
+//	rs.WithMiddleware(zlog.New(os.Stdout), symple.Recoverer(true))
+func Recoverer(writeError bool) Middleware {
 	return func(next HandlerFunc) HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {
 			defer func() {
