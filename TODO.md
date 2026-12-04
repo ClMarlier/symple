@@ -1,4 +1,0 @@
-- Reflechir a quoi faire de la banniere "SYMPLE" au lancement
-- Refaire tout les commentaires de documentation avec un meilleur standard
-- Ajouter des recettes: 404Handler
-- Voir pour d'autres helpers utiles sur quazi tout projet

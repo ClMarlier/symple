@@ -19,7 +19,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/ClMarlier/symple"
@@ -104,9 +103,9 @@ func validRequestID(id string) bool {
 // newRequestID returns a random UUID v4.
 func newRequestID() string {
 	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 36)
-	}
+	// Since Go 1.24, rand.Read never returns an error: it crashes the program
+	// instead, as the system random source cannot fail on supported systems.
+	rand.Read(b[:])
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
@@ -121,8 +120,8 @@ func responseStatus(sw *statusWriter, err error) int {
 		return sw.status
 	}
 	if err != nil {
-		if _, status := symple.GetSympleError(err); status != 0 {
-			return status
+		if httpErr := symple.GetSympleError(err); httpErr != nil {
+			return httpErr.Status()
 		}
 		return http.StatusInternalServerError
 	}
