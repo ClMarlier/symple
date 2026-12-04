@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// httptest.NewRequest uses 192.0.2.1:1234 as RemoteAddr.
-const testRemoteAddr = "192.0.2.1:1234"
-
 func TestTrustedProxiesHostname(t *testing.T) {
 	testTable := []struct {
 		name           string

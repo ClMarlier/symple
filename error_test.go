@@ -45,12 +45,18 @@ func TestGetSympleError(t *testing.T) {
 
 	for _, val := range testTable {
 		t.Run(val.name, func(t *testing.T) {
-			sympleErr, status := GetSympleError(val.err)
-			if status != val.expectedStatus {
-				t.Fatalf("wrong status: %d, expected %d", status, val.expectedStatus)
+			httpErr := GetSympleError(val.err)
+			if val.expectedStatus == 0 {
+				if httpErr != nil {
+					t.Fatalf("expected nil, got: %v", httpErr)
+				}
+				return
 			}
-			if (sympleErr == nil) != (val.expectedStatus == 0) {
-				t.Fatalf("unexpected returned error: %v", sympleErr)
+			if httpErr == nil {
+				t.Fatal("expected an HttpError, got nil")
+			}
+			if httpErr.Status() != val.expectedStatus {
+				t.Fatalf("wrong status: %d, expected %d", httpErr.Status(), val.expectedStatus)
 			}
 		})
 	}

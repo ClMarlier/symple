@@ -39,19 +39,23 @@ func (e Error) Status() int {
 	return e.StatusCode
 }
 
-// GetSympleError returns the first [HttpError] found in err's tree, along
-// with its status code, or (nil, 0) if there is none. It follows every
-// wrapping form of the errors package, including [fmt.Errorf] with several
-// %w verbs and [errors.Join].
+// GetSympleError returns the first [HttpError] found in err's tree, or nil if
+// there is none. It follows every wrapping form of the errors package,
+// including [fmt.Errorf] with several %w verbs and [errors.Join].
 //
-// The returned error is the HttpError itself, not err: its message is the one
-// meant for the client, without the wrapping details.
-func GetSympleError(err error) (error, int) {
+// The returned HttpError is the one found, not err: its message is the one
+// meant for the client, without the wrapping details, and its Status method
+// gives the response status:
+//
+//	if httpErr := symple.GetSympleError(err); httpErr != nil {
+//		http.Error(w, httpErr.Error(), httpErr.Status())
+//	}
+func GetSympleError(err error) HttpError {
 	var httpErr HttpError
 	if errors.As(err, &httpErr) {
-		return httpErr, httpErr.Status()
+		return httpErr
 	}
-	return nil, 0
+	return nil
 }
 
 // HTTP errors for every 4xx and 5xx status. Wrap them with [fmt.Errorf] to add
@@ -112,9 +116,8 @@ var (
 // Use a custom ErrorHandlerFunc if the text of unexpected errors (database
 // errors, for example) must not reach the client.
 func ErrFuncDefault(w http.ResponseWriter, r *http.Request, err error) {
-	sympleErr, statusCode := GetSympleError(err)
-	if sympleErr != nil {
-		http.Error(w, sympleErr.Error(), statusCode)
+	if httpErr := GetSympleError(err); httpErr != nil {
+		http.Error(w, httpErr.Error(), httpErr.Status())
 		return
 	}
 	http.Error(w, err.Error(), http.StatusInternalServerError)

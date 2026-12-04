@@ -1,5 +1,6 @@
 # symple
 
+[![CI](https://github.com/ClMarlier/symple/actions/workflows/ci.yml/badge.svg)](https://github.com/ClMarlier/symple/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/ClMarlier/symple.svg)](https://pkg.go.dev/github.com/ClMarlier/symple)
 [![Go Report Card](https://goreportcard.com/badge/github.com/ClMarlier/symple)](https://goreportcard.com/report/github.com/ClMarlier/symple)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -51,7 +52,9 @@ mux, err := rs.Router(
 - [JWT authentication — `jwtauth`](#jwt-authentication--jwtauth)
 - [Hostnames and reverse proxies](#hostnames-and-reverse-proxies)
 - [OPTIONS, sitemap and pprof](#options-sitemap-and-pprof)
+- [Recipes](#recipes)
 - [Migrating from v0.1](#migrating-from-v01)
+- [Migrating from v0.2](#migrating-from-v02)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -61,7 +64,7 @@ mux, err := rs.Router(
 go get github.com/ClMarlier/symple
 ```
 
-Requires **Go 1.22.3** or later.
+Requires **Go 1.24** or later.
 
 ## Quick start
 
@@ -152,13 +155,13 @@ for example to answer in JSON or to hide unexpected error messages:
 
 ```go
 func jsonErrors(w http.ResponseWriter, r *http.Request, err error) {
-	sympleErr, status := symple.GetSympleError(err)
-	if sympleErr == nil {
-		sympleErr, status = symple.ErrInternalServer, http.StatusInternalServerError
+	httpErr := symple.GetSympleError(err)
+	if httpErr == nil {
+		httpErr = symple.ErrInternalServer
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{"error": sympleErr.Error()})
+	w.WriteHeader(httpErr.Status())
+	json.NewEncoder(w).Encode(map[string]string{"error": httpErr.Error()})
 }
 
 rs := symple.NewRouter(jsonErrors)
@@ -361,6 +364,81 @@ rs.WithRouter(
 )
 ```
 
+## Recipes
+
+### Custom 404 page
+
+Handle every 404 in one place, the `ErrorHandlerFunc`:
+
+```go
+var notFoundPage = template.Must(template.New("404").Parse(`<h1>Page not found</h1>`))
+
+func errFunc(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, symple.ErrNotFound) {
+		w.WriteHeader(http.StatusNotFound)
+		notFoundPage.Execute(w, nil)
+		return
+	}
+	symple.ErrFuncDefault(w, r, err)
+}
+```
+
+Handlers return `symple.ErrNotFound` for missing content (an unknown article,
+a deleted user...). For unknown URLs, `http.ServeMux` answers itself with a
+plain-text `404 page not found` that never reaches `errFunc`. Declare the home
+page as `GET /`, which matches every GET path no other route matches, and send
+anything that isn't `/` to the error handler:
+
+```go
+func home(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.Path != "/" {
+		return symple.ErrNotFound // unknown URL: rendered by errFunc
+	}
+	_, err := w.Write([]byte("<h1>Home</h1>"))
+	return err
+}
+
+rs := symple.NewRouter(errFunc)
+mux, err := rs.Router(
+	rs.WithRoute("GET /", home),
+	rs.WithRoute("GET /blog/{slug}", article),
+)
+```
+
+Every GET request now gets either a page or your 404 page. Requests with
+another method on an unknown URL (`POST /does-not-exist`) keep the mux's
+plain-text `405 Method Not Allowed`, which is fine for a website: browsers
+navigate with GET.
+
+**Variant: every method.** To send unmatched requests of any method to your
+404 page (for an API, for example), declare the route without a method. It
+then also receives non-GET requests on `/`, so check the method too:
+
+```go
+func home(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.Path != "/" {
+		return symple.ErrNotFound
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return symple.ErrMethodNotAllowed
+	}
+	_, err := w.Write([]byte("<h1>Home</h1>"))
+	return err
+}
+
+rs.WithRoute("/", home)
+```
+
+| | `GET /` | `/` (any method) |
+|---|---|---|
+| `GET /does-not-exist` | your 404 page | your 404 page |
+| `POST /does-not-exist` | plain-text 405 from the mux | your 404 page |
+| `POST /blog/x` when only `GET /blog/{slug}` exists | plain-text 405 from the mux | your 404 page |
+| Home page listed by `WithSitemap` | yes | no, only routes declared with `GET` are listed |
+
+With either version, leave `WithOptions(true)` off on that router: it would
+answer `204` to `OPTIONS` on any path.
+
 ## Migrating from v0.1
 
 v0.2 moves the middlewares with dependencies to their own packages and
@@ -380,6 +458,25 @@ tightens some behaviours.
 | Invalid route pattern: panic | `Router` returns an error |
 | `ErrNotFound` message `"ressource not found"` | `"resource not found"` |
 | `ErrUnprocessableEntity` message `"unprocessable entiy"` | `"unprocessable entity"` |
+
+## Migrating from v0.2
+
+symple now requires **Go 1.24** or later.
+
+`GetSympleError` returns only the `HttpError`; its status comes from its
+`Status` method:
+
+```go
+// v0.2
+sympleErr, status := symple.GetSympleError(err)
+
+// v0.3
+httpErr := symple.GetSympleError(err)
+if httpErr != nil {
+	status := httpErr.Status()
+	// ...
+}
+```
 
 ## Contributing
 

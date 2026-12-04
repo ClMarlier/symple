@@ -82,12 +82,11 @@ func ExampleBuilder_Router_invalidConfiguration() {
 func ExampleGetSympleError() {
 	err := fmt.Errorf("%w: user 7 cannot edit project 3", symple.ErrForbidden)
 
-	sympleErr, status := symple.GetSympleError(err)
-	fmt.Println(status, sympleErr)
+	httpErr := symple.GetSympleError(err)
+	fmt.Println(httpErr.Status(), httpErr)
 
-	_, status = symple.GetSympleError(errors.New("connection refused"))
-	fmt.Println(status)
+	fmt.Println(symple.GetSympleError(errors.New("connection refused")) == nil)
 	// Output:
 	// 403 forbidden
-	// 0
+	// true
 }

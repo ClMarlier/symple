@@ -20,13 +20,13 @@ type HandlerFunc func(w http.ResponseWriter, r *http.Request) error
 // example, answer in JSON:
 //
 //	func jsonErrors(w http.ResponseWriter, r *http.Request, err error) {
-//		sympleErr, status := symple.GetSympleError(err)
-//		if sympleErr == nil {
-//			sympleErr, status = symple.ErrInternalServer, http.StatusInternalServerError
+//		httpErr := symple.GetSympleError(err)
+//		if httpErr == nil {
+//			httpErr = symple.ErrInternalServer
 //		}
 //		w.Header().Set("Content-Type", "application/json")
-//		w.WriteHeader(status)
-//		json.NewEncoder(w).Encode(map[string]string{"error": sympleErr.Error()})
+//		w.WriteHeader(httpErr.Status())
+//		json.NewEncoder(w).Encode(map[string]string{"error": httpErr.Error()})
 //	}
 type ErrorHandlerFunc func(w http.ResponseWriter, r *http.Request, err error)
 

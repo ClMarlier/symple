@@ -1,9 +1,5 @@
 TAG_VERSION := $(shell git describe --tags --abbrev=0)
 
-.PHONY: dev
-dev:
-	@air --build.cmd "go build -o bin/symple cmd/main.go" --build.bin "./bin/symple"
-
 .PHONY: check
 check:
 	@staticcheck ./...
